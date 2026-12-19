@@ -287,3 +287,13 @@ Choices made here:
 - Clear All while working for a customer starts their next reel (logo, settings, next song), which is what makes
   reels in a row quick. Without a customer it behaves as before.
 - `ReelProject.defaults` is now settable so tests use their own UserDefaults suite instead of the user's.
+
+## 2026-12-19 — The length ends on the nearest beat
+
+- A length (15 s, 20 s, 30 s or a custom value) is where the reel should end, not a ceiling: the reel ends on the
+  beat nearest it, a little over or under. Before, the limit rounded down to whole frames, so at 29.97 fps
+  "15 s" lost the beat at exactly 15.0 s (raised in the customers PR).
+- When the half beat or beat left before that end is shorter than the shortest cut, the last cut stretches to the
+  end (if its clip is long enough and its length wasn't dragged by hand), so the reel lasts what was asked.
+  Fixed cuts don't stretch; without a length the song's end works as before.
+- The menu is 15, 20, 30 s and Custom… (typed seconds, 1–600); the stepper and the 10, 45 and 60 s presets went.

@@ -39,11 +39,11 @@ import FCPXMLKit
         #expect(full > 15)   // 40 cuts of at least one beat (0.5 s): 20 s or more
         p.settings.maxLength = 15
         let plan = p.plan
-        #expect(plan.duration.seconds <= 15)
+        #expect(abs(plan.duration.seconds - 15) < 0.3)   // on the beat nearest 15 s
         #expect(!plan.slots.isEmpty)
         // Moving the start keeps the limit.
         p.setSongStart(near: 20)
-        #expect(p.plan.duration.seconds <= 15)
+        #expect(abs(p.plan.duration.seconds - 15) < 0.3)
         #expect(abs(p.songStart - 20) < 0.04)
     }
 }

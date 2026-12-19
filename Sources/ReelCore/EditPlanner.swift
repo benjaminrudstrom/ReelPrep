@@ -10,7 +10,8 @@ public struct PlanSettings: Sendable, Codable, Equatable {
     public var fixedCuts: Bool = false
     /// Start the song at this detected beat (0-based); nil starts at the song's first frame.
     public var songStartBeat: Int?
-    /// Longest reel in seconds; nil = as long as the clips and the song allow.
+    /// The reel's length in seconds, ending on the beat nearest it (a little over or under); nil = as long as
+    /// the clips and the song allow.
     public var maxLength: Double?
     /// Intro logo cuts out after this many beats (whole or half: 2.5); nil = at the end of the first cut.
     public var introBeats: Double?
@@ -105,7 +106,16 @@ public enum EditPlanner {
         }
         let songIn = RationalTime.roundFrames(songStart, frameDuration: fd)
         var limit = Int64((songDuration / fd.seconds).rounded(.down)) - songIn
-        if let maxLen = settings.maxLength { limit = min(limit, Int64((maxLen / fd.seconds).rounded(.down))) }
+        // A length: the reel ends on the beat nearest it (15 s with a beat at 15.0 s ends there, not a beat early).
+        if let maxLen = settings.maxLength {
+            let wanted = maxLen / fd.seconds
+            let ends = beats.map { RationalTime.roundFrames($0, frameDuration: fd) - songIn }.filter { $0 > 0 && $0 <= limit }
+            if let nearest = ends.min(by: { abs(Double($0) - wanted) < abs(Double($1) - wanted) }) {
+                limit = nearest
+            } else {
+                limit = min(limit, Int64(wanted.rounded()))
+            }
+        }
 
         // Beats on the timeline (frames > 0, within the song and length limit), unique and sorted.
         var tb: [Int64] = []
@@ -195,8 +205,28 @@ public enum EditPlanner {
             caps[s.clipIndex] = max(floorHalves, s.halfBeats - 2)
             laid = layout(caps: caps)
         }
-        let slots = laid.slots
+        var slots = laid.slots
         warnings += laid.warnings
+        // A length was chosen and clips are left over, but what is left before its end is too short for a cut:
+        // the last cut stretches to the end (if its clip is long enough and its length wasn't dragged by hand),
+        // so the reel lasts the length asked for.
+        if settings.maxLength != nil, !settings.fixedCuts, laid.ranOut, let last = slots.last,
+           halfBeatCounts[last.clipIndex] == nil, let endFrame = hg.last, endFrame > last.endFrame {
+            let clip = clips[last.clipIndex]
+            let needed = fd * (endFrame - last.startFrame) * clip.speed
+            if needed <= clip.duration {
+                let endIdx = start + slots.reduce(0) { $0 + $1.halfBeats }
+                var s = last
+                s.endFrame = endFrame
+                s.halfBeats += hg.count - 1 - endIdx
+                s.sourceIn = windowStart(clip: clip, needed: needed, wanted: inPoints[last.clipIndex])
+                slots[slots.count - 1] = s
+                warnings.removeAll { $0.hasPrefix("Not enough beats left") }
+                if let next = clips.indices.first(where: { $0 > last.clipIndex && !clips[$0].isPlaceholder }) {
+                    warnings.append("Not enough beats left for \(clips[next].name) and later clips; the reel ends at \(fmt(fd * endFrame)).")
+                }
+            }
+        }
         if !caps.isEmpty {
             warnings.append("Squeezed \(caps.count) cut\(caps.count == 1 ? "" : "s") at the end so the clips fit the song.")
         }

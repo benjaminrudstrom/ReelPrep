@@ -68,9 +68,9 @@ for this Mac).
     the playhead, or back at the beginning of the song.
   - **Controls:** drag the ruler or the red playhead to scrub, pinch to zoom, space to play the reel.
     ⌘Z undoes beat edits.
-- **Length** (settings bar): "Full length" (as long as the clips and the song allow) or a longest reel in
-  seconds (10, 15, 20, 30, 45, 60 s from the menu, then ± a second at a time). The reel ends on the last cut that
-  fits, and the song is cut there: in the editor's project and in Export Video, where it fades out over its last
+- **Length** (settings bar): "Full length" (as long as the clips and the song allow), 15, 20 or 30 s, or
+  Custom… for any length in seconds. The reel ends on the beat nearest that length (a little over or under; the
+  last cut stretches to it when what's left is too short for a cut of its own), and the song is cut there: in the editor's project and in Export Video, where it fades out over its last
   second. Play stops at the reel's end (started from outside the reel, the song plays on).
 - **Loop** (next to Play): plays only the reel's part of the song, from the green start marker to the reel's end,
   over and over until stopped; the preview follows. Moving the start or changing the length while it loops

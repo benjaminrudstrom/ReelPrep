@@ -32,6 +32,9 @@ public struct EditorView: View {
     @State private var songTileTargeted = false
     /// The song's start is being dragged on the timeline.
     @State private var songStartDrag = false
+    /// The Custom… length being typed.
+    @State private var askLength = false
+    @State private var customLength = ""
 
     public init(project: ReelProject) { self.project = project }
 
@@ -535,29 +538,42 @@ public struct EditorView: View {
         .zIndex(1)
     }
 
-    /// The reel's longest length: "Full length" (as long as the clips and the song allow) or a number of seconds.
-    /// The reel ends on the last cut that fits, and the song is cut there (fading out over its last second).
+    /// The reel's length: "Full length" (as long as the clips and the song allow), 15, 20 or 30 s, or a length
+    /// typed in. The reel ends on the beat nearest it, and the song is cut there (fading out over its last second).
     var lengthControl: some View {
-        HStack(spacing: 2) {
-            Menu {
-                ForEach([10.0, 15, 20, 30, 45, 60], id: \.self) { s in
-                    Button("\(Int(s)) s") { project.settings.maxLength = s }
-                }
-                Divider()
-                Button("Full Length") { project.settings.maxLength = nil }
-            } label: {
-                Text(project.settings.maxLength.map { String(format: "max %.0f s", $0) } ?? "Full length")
+        Menu {
+            ForEach([15.0, 20, 30], id: \.self) { s in
+                Toggle("\(Int(s)) s", isOn: Binding(get: { project.settings.maxLength == s },
+                                                    set: { if $0 { project.settings.maxLength = s } }))
             }
-            .fixedSize()
-            if project.settings.maxLength != nil {
-                Stepper("", value: Binding(get: { project.settings.maxLength ?? 20 },
-                                           set: { project.settings.maxLength = max(3, $0.rounded()) }),
-                        in: 3...600, step: 1)
-                    .labelsHidden()
+            Button("Custom…") {
+                customLength = project.settings.maxLength.map(Self.seconds) ?? ""
+                askLength = true
             }
+            Divider()
+            Toggle("Full Length", isOn: Binding(get: { project.settings.maxLength == nil },
+                                                set: { if $0 { project.settings.maxLength = nil } }))
+        } label: {
+            Text(project.settings.maxLength.map { Self.seconds($0) + " s" } ?? "Full length")
         }
-        .help("Longest reel in seconds: the reel ends on the last cut that fits and the song is cut there. "
+        .fixedSize()
+        .help("The reel's length: it ends on the beat nearest it and the song is cut there. "
               + "Drag the green marker on the timeline to choose where in the song it starts.")
+        .alert("Reel length", isPresented: $askLength) {
+            TextField("Seconds", text: $customLength)
+            Button("Set") {
+                let v = Double(customLength.replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces))
+                if let v, v >= 1 { project.settings.maxLength = min(v, 600) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("In seconds, e.g. 17 or 22.5. The reel ends on the beat nearest it.")
+        }
+    }
+
+    /// "15", "22.5": a length without a needless ".0".
+    static func seconds(_ s: Double) -> String {
+        s == s.rounded() ? String(Int(s)) : String(format: "%.1f", s)
     }
 
     func exportPanel() {

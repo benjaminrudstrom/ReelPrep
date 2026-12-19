@@ -76,17 +76,28 @@ import FCPXMLKit
     @Test func songLengthCapsTheReel() {
         let clips = (0..<20).map { clip("c\($0)", seconds: 10) }
         var s = PlanSettings(); s.maxLength = 7
-        // Fitted: 2-beat (1 s) cuts, the shortest allowed; the 6.0–6.5 s leftover is too short for one.
+        // Ends on the beat at 7.0 s (on the frame grid), not a beat early: 2-beat (1 s) cuts, the shortest allowed.
         let p = EditPlanner.plan(clips: clips, beats: beats, songDuration: 30, settings: s)
-        #expect(p.duration.seconds <= 7)
-        #expect(p.slots.count == 6)
+        #expect(abs(p.duration.seconds - 7) < 0.04)
+        #expect(p.slots.count == 7)
         #expect(p.slots.allSatisfy { $0.beats == 2 })
-        #expect(p.slots.last?.endFrame == 180)
+        #expect(p.slots.last?.endFrame == 210)
         #expect(p.warnings.contains { $0.contains("Not enough beats left") })
-        // Fixed 4-beat cuts: 2, 4, 6 s.
+        // Fixed 4-beat cuts: 2, 4, 6 s (the next would end at 8 s, past the 7 s end).
         s.fixedCuts = true
         let f = EditPlanner.plan(clips: clips, beats: beats, songDuration: 30, settings: s)
         #expect(f.slots.map(\.endFrame) == [60, 120, 180])
+    }
+
+    @Test func lengthEndsOnTheNearestBeat() {
+        // Beats every 0.5 s: 7.2 s ends on the beat at 7.0, 7.3 s on the one at 7.5.
+        let clips = (0..<20).map { clip("c\($0)", seconds: 10) }
+        var s = PlanSettings()
+        for (length, end) in [(7.2, 7.0), (7.3, 7.5), (15.0, 15.0)] {
+            s.maxLength = length
+            let p = EditPlanner.plan(clips: clips, beats: beats, songDuration: 30, settings: s)
+            #expect(abs(p.duration.seconds - end) < 0.04, "\(length) s")
+        }
     }
 
     @Test func endIsAWallTheCutsBeforeItGiveWay() {

@@ -25,7 +25,7 @@ Options:
   --min-cut S            Shortest cut in seconds when fitting (default 1).
   --fixed                Every cut exactly N beats instead (clips that don't fit are left out).
   --song-start-beat K    Start the song at detected beat K (0 = first beat). Default: the song's first frame.
-  --max-length S         Longest reel in seconds.
+  --max-length S         Reel length in seconds (ends on the beat nearest it).
   --intro-beats K        Intro logo cuts out after K beats, whole or half (2.5) (default: end of the first cut).
   --outro-beats K        Outro logo cuts in K beats (whole or half) before the end (default: start of the last cut).
   --beats <file>         Use these beat times (seconds, one per line) instead of detecting.
