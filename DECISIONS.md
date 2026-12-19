@@ -297,3 +297,16 @@ Choices made here:
   end (if its clip is long enough and its length wasn't dragged by hand), so the reel lasts what was asked.
   Fixed cuts don't stretch; without a length the song's end works as before.
 - The menu is 15, 20, 30 s and Custom… (typed seconds, 1–600); the stepper and the 10, 45 and 60 s presets went.
+
+## 2026-12-19 — Turning a clip a quarter turn
+
+- Some cameras (a Canon R6, for one) write video filmed in portrait as landscape, with no rotation in the file.
+  A clip can be turned 90° left or right (or 180°), one clip at a time or every clip from the same camera model.
+- The framing works on the turned clip (width and height swapped), so zoom, position, tilt and the crop to
+  vertical all behave as for a clip filmed upright. The export writes the turn as a rotation on top of the tilt:
+  Final Cut (and the FCP7 writer, and the render) fill the frame with the file's own size before rotating, so the
+  scale is corrected by the ratio of the two fills. Read back from an FCPXML, a rotation near a quarter turn is the
+  turn and the rest is the tilt (the tilt is at most 10°).
+- Turning starts the position over in the middle (zoom, tilt and push kept): an offset meant for the wide clip
+  means nothing on the turned one. Saved with the edit (`turns`, nil in older files) and undone like other edits.
+

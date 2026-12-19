@@ -393,7 +393,7 @@ public struct EditorView: View {
         let selected = project.selectedClip == c.url
         let left = project.excluded.contains(c.url)
         return VStack(spacing: 2) {
-            Thumb(image: thumbs.image(project.proxies[c.url], at: c.duration.seconds / 2))
+            Thumb(image: thumbs.image(project.proxies[c.url], at: c.duration.seconds / 2), turns: project.turns(of: c.url))
                 .frame(height: 92)
                 .clipShape(RoundedRectangle(cornerRadius: 5))
                 .overlay(alignment: .topLeading) {
@@ -421,13 +421,22 @@ public struct EditorView: View {
         .contentShape(Rectangle())
         .onTapGesture { project.beats.beats.selection = []; project.selectedClip = c.url }
         .draggable(libraryDragPrefix + c.url.path) {
-            Thumb(image: thumbs.image(project.proxies[c.url], at: c.duration.seconds / 2)).frame(width: 54, height: 92)
+            Thumb(image: thumbs.image(project.proxies[c.url], at: c.duration.seconds / 2), turns: project.turns(of: c.url)).frame(width: 54, height: 92)
         }
         .contextMenu {
             if left {
                 Button("Put Back in the Reel") { project.setLeftOut(c.url, false) }
             } else {
                 Button("Leave Out of the Reel") { project.setLeftOut(c.url, true) }
+            }
+            Divider()
+            Button("Turn 90° Right") { project.turn(c.url, by: 1) }
+            Button("Turn 90° Left") { project.turn(c.url, by: -1) }
+            if let m = c.deviceModel, !m.isEmpty {
+                let same = project.clips.filter { !$0.isPlaceholder && $0.deviceModel == m }.map(\.url)
+                if same.count > 1 {
+                    Button("Turn All \(m) Clips Like This One") { project.setTurns(project.turns(of: c.url), for: same) }
+                }
             }
             Divider()
             Button("Remove from Library") { project.removeClip(c.url) }
@@ -820,7 +829,7 @@ public struct EditorView: View {
     /// A clip that doesn't fit the song: greyed; drag it into the reel, or right-click to leave it out.
     func spillTile(_ c: ClipInfo, more: Int) -> some View {
         let mid = c.duration.seconds / 2
-        return Thumb(image: thumbs.image(project.proxies[c.url], at: mid))
+        return Thumb(image: thumbs.image(project.proxies[c.url], at: mid), turns: project.turns(of: c.url))
             .frame(width: 54, height: 140)
             .saturation(0)
             .opacity(0.4)
@@ -836,7 +845,7 @@ public struct EditorView: View {
             .contentShape(Rectangle())
             .onTapGesture { project.beats.beats.selection = []; project.selectedClip = c.url }
             .draggable(libraryDragPrefix + c.url.path) {
-                Thumb(image: thumbs.image(project.proxies[c.url], at: mid)).frame(width: 54, height: 92)
+                Thumb(image: thumbs.image(project.proxies[c.url], at: mid), turns: project.turns(of: c.url)).frame(width: 54, height: 92)
             }
             .contextMenu { Button("Leave Out of the Reel") { project.setLeftOut(c.url, true) } }
             .help("\(c.name) doesn't fit the song: drag it into the reel (the cuts move along), or leave it out")
@@ -950,7 +959,7 @@ public struct EditorView: View {
         let logo = (plan.introEndFrame.map { s.startFrame < $0 } ?? false) || (plan.outroStartFrame.map { s.endFrame > $0 } ?? false)
         let key = c.url.path
         let fixed = project.halfBeatCounts[c.url] != nil
-        return Thumb(image: thumbs.image(project.proxies[c.url], at: mid))
+        return Thumb(image: thumbs.image(project.proxies[c.url], at: mid), turns: project.turns(of: c.url))
             .frame(width: w, height: H)
             .overlay(LinearGradient(colors: [.clear, .black.opacity(0.7)], startPoint: .center, endPoint: .bottom))
             .overlay(alignment: .bottomLeading) {
@@ -974,7 +983,7 @@ public struct EditorView: View {
             .contentShape(Rectangle())
             .onTapGesture { project.beats.beats.selection = []; project.selectedClip = c.url }
             .draggable(c.url.path) {
-                Thumb(image: thumbs.image(project.proxies[c.url], at: mid)).frame(width: 54, height: 92)
+                Thumb(image: thumbs.image(project.proxies[c.url], at: mid), turns: project.turns(of: c.url)).frame(width: 54, height: 92)
             }
             .dropDestination(for: String.self) { items, location in
                 // Left half of a cut: before it; right half: after it.

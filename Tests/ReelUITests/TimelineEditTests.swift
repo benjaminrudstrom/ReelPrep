@@ -100,6 +100,33 @@ import FCPXMLKit
         #expect(p.beats.beats.times == [1, 2])
     }
 
+    @Test func turningAClipFramesItTurnedAndIsSavedAndUndone() throws {
+        let p = ReelProject()
+        let a = clip("A"), b = clip("B")
+        p.setClipsForTesting([a, b])
+        // A 1920×1080 clip in the vertical reel: wide, so it can slide left and right.
+        p.setFraming(Reframe(zoom: 1.2, dx: 300, angle: 1), for: a)
+        p.turn(a.url, by: 1)
+        #expect(p.turns(of: a.url) == 1)
+        #expect(p.size(of: a) == (1080, 1920))
+        // Turned to portrait: it just fills the frame, so the position starts over (zoom and tilt kept).
+        #expect(p.reframe(for: a).dx == 0 && p.reframe(for: a).zoom == 1.2 && p.reframe(for: a).angle == 1)
+        p.setSongForTesting(SongInfo(url: URL(fileURLWithPath: "/tmp/song.m4a"), name: "song", duration: RationalTime(30),
+                                     channels: 2, sampleRate: 44100), beats: (1...59).map { Double($0) * 0.5 })
+        let tl = try #require(try p.timeline(name: "T", forFinalCut: false))
+        #expect(tl.clips.first?.transform.rotation == -89)   // the turn, plus the 1° tilt counter-clockwise
+        // Every clip from the same camera like this one.
+        p.setTurns(p.turns(of: a.url), for: [a.url, b.url])
+        #expect(p.turns(of: b.url) == 1)
+        // Saved and opened.
+        let doc = p.document
+        #expect(doc.turns == [ReelDocument.key(a.url): 1, ReelDocument.key(b.url): 1])
+        #expect(try JSONDecoder().decode(ReelDocument.self, from: JSONEncoder().encode(doc)) == doc)
+        // Back to upright, a turn at a time the other way.
+        p.turn(a.url, by: -1)
+        #expect(p.turns(of: a.url) == 0 && p.document.turns?[ReelDocument.key(a.url)] == nil)
+    }
+
     @Test func eachShapeKeepsItsOwnFramingAndCropsFromLandscape() throws {
         let p = ReelProject()
         let a = clip("A"), b = clip("B")

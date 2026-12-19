@@ -39,6 +39,8 @@ public final class ReelProject {
     public var halfBeatCounts: [URL: Int] = [:] { didSet { edited() } }
     /// Clips played backwards (their window, last frame first).
     public var reversed: Set<URL> = [] { didSet { edited(); makeReversedProxies() } }
+    /// Clips filmed turned (a camera that writes portrait as landscape): quarter turns clockwise, 1–3.
+    public private(set) var turns: [URL: Int] = [:] { didSet { edited() } }
     /// The preview copies played backwards, for the reversed clips (made when a clip is first reversed).
     public private(set) var reversedProxies: [URL: URL] = [:]
     @ObservationIgnored private var reversing: Set<URL> = []
@@ -68,6 +70,7 @@ public final class ReelProject {
         var clipURLs: [URL], clips: [ClipInfo], excluded: Set<URL>, inPoints: [URL: Double], reframes: [URL: Reframe]
         var shape: ReelShape = .vertical, shelvedReframes: [URL: Reframe] = [:]
         var halfBeatCounts: [URL: Int], reversed: Set<URL>, settings: PlanSettings, beats: BeatList
+        var turns: [URL: Int] = [:]
     }
     @ObservationIgnored private var undoStack: [EditState] = []
     @ObservationIgnored private var redoStack: [EditState] = []
@@ -105,7 +108,7 @@ public final class ReelProject {
     var state: EditState {
         EditState(clipURLs: clipURLs, clips: clips, excluded: excluded, inPoints: inPoints, reframes: reframes,
                   shape: shape, shelvedReframes: shelvedReframes, halfBeatCounts: halfBeatCounts,
-                  reversed: reversed, settings: settings, beats: beats.beats)
+                  reversed: reversed, settings: settings, beats: beats.beats, turns: turns)
     }
 
     /// Called on every edit: the first change of a step saves the state before it.
@@ -156,6 +159,7 @@ public final class ReelProject {
         shelvedReframes = s.shelvedReframes
         halfBeatCounts = s.halfBeatCounts
         reversed = s.reversed
+        turns = s.turns
         settings = s.settings
         beats.restore(s.beats)
         recording = true
@@ -257,6 +261,7 @@ public final class ReelProject {
         shelvedReframes[url] = nil
         halfBeatCounts[url] = nil
         reversed.remove(url)
+        turns[url] = nil
         if selectedClip == url { selectedClip = nil }
     }
 
@@ -299,6 +304,7 @@ public final class ReelProject {
         shelvedReframes = [:]
         halfBeatCounts = [:]
         reversed = []
+        turns = [:]
         songURL = nil
         song = nil
         selectedClip = nil
@@ -630,21 +636,52 @@ public final class ReelProject {
         return plan.slots.first { $0.clipIndex == i }
     }
 
+    /// How many quarter turns clockwise a clip is turned (0: as the file is).
+    public func turns(of url: URL) -> Int { turns[url] ?? 0 }
+
+    /// A clip's size as it is framed: the file's, width and height swapped when it's turned a quarter turn.
+    public func size(of clip: ClipInfo) -> (w: Double, h: Double) {
+        let (w, h) = Turn.size(w: Double(clip.width), h: Double(clip.height), turns: turns(of: clip.url))
+        return (w, h)
+    }
+
+    /// Turns a clip `by` quarter turns (1: 90° clockwise, -1: counter-clockwise). Its framing starts over in the
+    /// middle (zoom, tilt and push kept), in both shapes.
+    public func turn(_ url: URL, by q: Int) { setTurns(Turn.normalized(turns(of: url) + q), for: [url]) }
+
+    /// Sets the clips' turn (0–3), e.g. every clip from the same camera at once.
+    public func setTurns(_ q: Int, for urls: [URL]) {
+        let q = Turn.normalized(q)
+        var t = turns, r = reframes, o = shelvedReframes
+        for u in urls where (t[u] ?? 0) != q {
+            t[u] = q == 0 ? nil : q
+            if let f = r[u] { let c = Reframe(zoom: f.zoom, angle: f.angle, push: f.push); r[u] = c == .centred ? nil : c }
+            if let f = o[u] { let c = Reframe(zoom: f.zoom, angle: f.angle, push: f.push); o[u] = c == .centred ? nil : c }
+        }
+        guard t != turns else { return }
+        reframes = r
+        shelvedReframes = o
+        turns = t
+    }
+
     public func reframe(for clip: ClipInfo) -> Reframe {
-        (reframes[clip.url] ?? .centred).clamped(w: Double(clip.width), h: Double(clip.height), in: shape)
+        let (w, h) = size(of: clip)
+        return (reframes[clip.url] ?? .centred).clamped(w: w, h: h, in: shape)
     }
 
     /// A clip's framing in either shape: the current one's, the other's as kept, or (never framed in that
     /// shape) the current framing carried over, the middle of it kept.
     public func framing(of clip: ClipInfo, in s: ReelShape) -> Reframe {
         if s == shape { return reframe(for: clip) }
-        if let r = shelvedReframes[clip.url] { return r.clamped(w: Double(clip.width), h: Double(clip.height), in: s) }
-        return reframe(for: clip).carried(w: Double(clip.width), h: Double(clip.height), from: shape, to: s)
+        let (w, h) = size(of: clip)
+        if let r = shelvedReframes[clip.url] { return r.clamped(w: w, h: h, in: s) }
+        return reframe(for: clip).carried(w: w, h: h, from: shape, to: s)
     }
 
     /// Sets a clip's framing in the current shape (clamped; centred is stored as none).
     public func setFraming(_ r: Reframe, for clip: ClipInfo) {
-        let t = r.clamped(w: Double(clip.width), h: Double(clip.height), in: shape)
+        let (w, h) = size(of: clip)
+        let t = r.clamped(w: w, h: h, in: shape)
         reframes[clip.url] = t == .centred ? nil : t
     }
 
@@ -655,7 +692,8 @@ public final class ReelProject {
         guard new != shape else { return }
         var next: [URL: Reframe] = [:]
         for c in clips where !c.isPlaceholder {
-            let r = crop || shelvedReframes[c.url] == nil ? reframe(for: c).carried(w: Double(c.width), h: Double(c.height), from: shape, to: new)
+            let (w, h) = size(of: c)
+            let r = crop || shelvedReframes[c.url] == nil ? reframe(for: c).carried(w: w, h: h, from: shape, to: new)
                                                           : shelvedReframes[c.url]!
             if r != .centred { next[c.url] = r }
         }
@@ -695,7 +733,9 @@ public final class ReelProject {
         var logoOpt = logo
         if forFinalCut { _ = try ReelExporter.prepareMedia(clips: &exportClips, song: &song, logo: &logoOpt) }
         var transforms: [Int: FCPTransform] = [:]
-        for (i, c) in reel.enumerated() { transforms[i] = framing(of: c, in: s).fcpTransform(w: Double(c.width), h: Double(c.height), in: s) }
+        for (i, c) in reel.enumerated() {
+            transforms[i] = framing(of: c, in: s).fcpTransform(w: Double(c.width), h: Double(c.height), turns: turns(of: c.url), in: s)
+        }
         return ReelTimelineBuilder.timeline(plan: plan, clips: exportClips, song: song, logo: logoOpt,
                                             settings: settings, projectName: name, transforms: transforms, format: s.format)
     }
@@ -808,6 +848,7 @@ public final class ReelProject {
             : Dictionary(uniqueKeysWithValues: shelvedReframes.map { (ReelDocument.key($0.key), $0.value) })
         d.halfBeatCounts = Dictionary(uniqueKeysWithValues: halfBeatCounts.map { (ReelDocument.key($0.key), $0.value) })
         d.reversed = reversed.map(ReelDocument.key).sorted()
+        d.turns = turns.isEmpty ? nil : Dictionary(uniqueKeysWithValues: turns.map { (ReelDocument.key($0.key), $0.value) })
         d.settings = settings
         d.beats = beats.songURL != nil ? beats.beats.times : nil
         d.selected = selectedClip.map(ReelDocument.key)
@@ -895,6 +936,7 @@ public final class ReelProject {
         settings = doc.settings
         if let b = doc.beats, beats.songURL != nil { beats.restore(BeatList(b, duration: beats.beats.duration)) }
         reversed = Set(doc.reversed.map(ReelDocument.url))
+        turns = urls(doc.turns ?? [:]).filter { Turn.normalized($0.value) != 0 }.mapValues(Turn.normalized)
         if let c = doc.customer.flatMap(UUID.init(uuidString:)), customers.contains(where: { $0.id == c }) { customerID = c }
         selectedClip = doc.selected.map(ReelDocument.url).flatMap { u in clips.contains { $0.url == u } ? u : nil } ?? selectedClip
         recording = true
@@ -971,6 +1013,7 @@ public final class ReelProject {
         shelvedReframes = [:]
         settings = e.settings
         reversed = Set(e.reversed.map { cutClips[$0].url })
+        turns = byURL(e.turns)
         selectedClip = cutClips.first { !$0.isPlaceholder }?.url
         recording = true
         clearUndo()

@@ -175,6 +175,18 @@ enum TestMedia {
         #expect(abs(box.minX) < 1e-6 && abs(box.minY) < 1e-6 && abs(box.width - 1080) < 1e-6 && abs(box.height - 1920) < 1e-6)
     }
 
+    /// A camera that writes portrait as landscape (no rotation in the file), turned right by hand: the render fills
+    /// 1080×1920 exactly, and the file's top-left corner ends up top right (turned clockwise).
+    @Test func clipTurnedByHandFillsTheFrame() {
+        let t = Reframe.centred.fcpTransform(w: 1920, h: 1080, turns: 1, in: .vertical)
+        let m = ReelRenderer.placement(natural: CGSize(width: 1920, height: 1080), preferred: .identity,
+                                       transform: t, scale: t.scale, frameW: 1080, frameH: 1920)
+        let box = CGRect(x: 0, y: 0, width: 1920, height: 1080).applying(m)
+        #expect(abs(box.minX) < 1e-6 && abs(box.minY) < 1e-6 && abs(box.width - 1080) < 1e-6 && abs(box.height - 1920) < 1e-6)
+        let corner = CGPoint.zero.applying(m)
+        #expect(abs(corner.x - 1080) < 1e-6 && abs(corner.y) < 1e-6)
+    }
+
     /// Final Cut's position is y up in percent of the height; the output has y down.
     @Test func positionMovesUpForPositiveY() {
         let m = ReelRenderer.placement(natural: CGSize(width: 1080, height: 1920), preferred: .identity,

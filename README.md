@@ -78,6 +78,10 @@ for this Mac).
 - **Selected cut** (middle): the clip's filmstrip with the yellow window to slide. **Reverse** plays the
   cut backwards (the window's part of the clip, last frame first); the first time, a backwards preview copy
   is made, which takes a few seconds.
+  **Turn** (↺ ↻ next to Reverse, or right-click a clip in the library) turns a clip a quarter turn at a time, for
+  a camera that writes portrait video as landscape; **All <camera>** (or "Turn All … Clips Like This One") turns
+  every clip from the same camera the same way. The framing starts over in the middle, and the turn goes into the
+  preview, the thumbnails, Export Video and the editor's project.
 - **Format** (toolbar): vertical 9:16 (1080×1920) or landscape 16:9 (1920×1080). Each format keeps its own
   framing. Switching from landscape to vertical suggests **Crop to Vertical**: every cut keeps the middle of
   its landscape framing (same zoom and tilt), then a **Position** slider under the clip (or dragging the

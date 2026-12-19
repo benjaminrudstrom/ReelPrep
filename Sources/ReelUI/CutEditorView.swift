@@ -226,12 +226,27 @@ final class ThumbnailStore {
 /// never widens the layout.
 struct Thumb: View {
     let image: CGImage?
+    /// The clip's turn (quarter turns clockwise): the still is shown turned the same way.
+    var turns = 0
     var body: some View {
         Color.black.opacity(0.5)
             .overlay {
-                if let image { Image(decorative: image, scale: 1).resizable().aspectRatio(contentMode: .fill) }
+                if let image {
+                    Image(decorative: image, scale: 1, orientation: Thumb.orientation(turns))
+                        .resizable().aspectRatio(contentMode: .fill)
+                }
             }
             .clipped()
+    }
+
+    /// The image orientation that shows a still turned `turns` quarter turns clockwise.
+    static func orientation(_ turns: Int) -> Image.Orientation {
+        switch Turn.normalized(turns) {
+        case 1: return .right
+        case 2: return .down
+        case 3: return .left
+        default: return .up
+        }
     }
 }
 
@@ -286,7 +301,10 @@ struct CutPreviewView: View {
             // As tall as the pane allows, and never wider than it.
             let shape = project.shape, a = shape.aspect
             let w = max(120, min(geo.size.width - 8, (geo.size.height - 8) * a)), h = w / a, k = h / Double(shape.height)
-            let (rw, rh) = r.renderedSize(w: Double(clip.width), h: Double(clip.height), frameW: Double(shape.width), frameH: Double(shape.height))
+            let (cw, ch) = project.size(of: clip), q = project.turns(of: clip.url)
+            let (rw, rh) = r.renderedSize(w: cw, h: ch, frameW: Double(shape.width), frameH: Double(shape.height))
+            // The player shows the file's own frames: as wide as the turned clip is tall when it's a quarter turn.
+            let (pw, ph) = q % 2 == 1 ? (rh, rw) : (rw, rh)
             VStack(spacing: 8) {
                 ZStack {
                     Color.black
@@ -295,8 +313,8 @@ struct CutPreviewView: View {
                     ZStack {
                         ForEach(0..<2, id: \.self) { i in
                             PlayerLayerView(player: cutPlayer.players[i])
-                                .frame(width: rw * k, height: rh * k)
-                                .rotationEffect(.degrees(-r.angle))
+                                .frame(width: pw * k, height: ph * k)
+                                .rotationEffect(.degrees(90 * Double(q) - r.angle))
                                 .offset(x: r.dx * k, y: r.dy * k)
                                 .opacity(cutPlayer.active == i ? 1 : 0)
                         }
@@ -396,6 +414,8 @@ struct CutDetailView: View {
         return VStack(alignment: .leading, spacing: 3) {
             Text(clip.name).font(.title3.weight(.semibold))
             Text(details(clip)).font(.callout).foregroundStyle(.secondary)
+                + Text(project.turns(of: clip.url) == 0 ? "" : " · turned \(Turn.label(project.turns(of: clip.url)))")
+                .font(.callout).foregroundStyle(Color.accentColor)
             if let s = cut.slot {
                 Text(String(format: "Cut %d of %d · %.2f–%.2f s on the reel · %d beat%@ · uses %.2f s of the clip%@",
                             (cut.plan.slots.firstIndex(of: s) ?? 0) + 1, cut.plan.slots.count,
@@ -426,7 +446,7 @@ struct CutDetailView: View {
             ZStack(alignment: .topLeading) {
                 HStack(spacing: 0) {
                     ForEach(Array(thumbs.enumerated()), id: \.offset) { _, img in
-                        Thumb(image: img).frame(width: W / CGFloat(max(thumbs.count, 1)), height: H)
+                        Thumb(image: img, turns: project.turns(of: cut.clip.url)).frame(width: W / CGFloat(max(thumbs.count, 1)), height: H)
                     }
                 }
                 .frame(width: W, height: H, alignment: .leading)
@@ -478,8 +498,27 @@ struct CutDetailView: View {
             if project.reversed.contains(cut.clip.url) && project.reversedProxies[cut.clip.url] == nil {
                 ProgressView().controlSize(.small).help("Making the backwards preview copy…")
             }
+            Divider().frame(height: 16)
+            // A clip filmed turned (portrait written as landscape): a quarter turn at a time.
+            Button { project.turn(cut.clip.url, by: -1) } label: { Image(systemName: "rotate.left") }
+                .help("Turn the clip 90° to the left (for a clip the camera wrote the wrong way round)")
+            Button { project.turn(cut.clip.url, by: 1) } label: { Image(systemName: "rotate.right") }
+                .help("Turn the clip 90° to the right (for a clip the camera wrote the wrong way round)")
+            if sameCamera.count > 1 {
+                Button("All \(cut.clip.deviceModel ?? "")") {
+                    project.setTurns(project.turns(of: cut.clip.url), for: sameCamera)
+                }
+                .disabled(sameCamera.allSatisfy { project.turns(of: $0) == project.turns(of: cut.clip.url) })
+                .help("Turn every clip from the \(cut.clip.deviceModel ?? "same camera") like this one")
+            }
             Spacer()
         }
+    }
+
+    /// The clips from the same camera as this one (by model), this one included.
+    var sameCamera: [URL] {
+        guard let m = cut.clip.deviceModel, !m.isEmpty else { return [] }
+        return project.clips.filter { !$0.isPlaceholder && $0.deviceModel == m }.map(\.url)
     }
 }
 
@@ -506,7 +545,8 @@ struct FramingControls: View {
                     .help("Back to the middle at zoom 100 % (the tilt stays). Drag the preview to move the framing.")
             }
             // Where a clip wider than the frame sits, left to right (a landscape clip in the vertical reel).
-            let range = r.horizontalRange(w: Double(clip.width), h: Double(clip.height), in: project.shape)
+            let (cw, ch) = project.size(of: clip)
+            let range = r.horizontalRange(w: cw, h: ch, in: project.shape)
             if range.upperBound - range.lowerBound > 1 {
                 GridRow {
                     Text("Position").foregroundStyle(.secondary)

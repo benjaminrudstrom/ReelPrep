@@ -17,6 +17,8 @@ public struct ReelDocument: Codable, Equatable, Sendable {
     public var otherReframes: [String: Reframe]?
     public var halfBeatCounts: [String: Int] = [:]
     public var reversed: [String] = []
+    /// Clips filmed turned: quarter turns clockwise (nil in files from before turning).
+    public var turns: [String: Int]?
     public var settings = PlanSettings()
     /// The beats as they were (corrected on the timeline or not); nil: the song's own.
     public var beats: [Double]?
@@ -42,6 +44,8 @@ public enum ReelImport {
         public var inPoints: [Int: Double] = [:]
         public var reframes: [Int: Reframe] = [:]
         public var reversed: Set<Int> = []
+        /// Clips turned a quarter turn or more (the rotation beyond the tilt), in quarter turns clockwise.
+        public var turns: [Int: Int] = [:]
         public var settings: PlanSettings
     }
 
@@ -83,7 +87,23 @@ public enum ReelImport {
             let cfd = clip.frameDuration.seconds
             let k = cut.reversed ? (cut.sourceIn / cfd + 1e-6).rounded(.down) : (cut.sourceIn / cfd - 1e-6).rounded(.up)
             edit.inPoints[i] = max(0, k) * cfd
-            let r = reframe(cut, w: Double(clip.width), h: Double(clip.height), frameW: Double(frameWidth), frameH: Double(frameHeight))
+            // A rotation near a quarter turn is the clip turned (the tilt is at most a few degrees on top).
+            var c = cut
+            let q = Turn.normalized(Int((-cut.rotation / 90).rounded()))
+            let (tw, th) = Turn.size(w: Double(clip.width), h: Double(clip.height), turns: q)
+            if q != 0 {
+                let W = Double(frameWidth), H = Double(frameHeight)
+                let k = Reframe.fillScale(w: tw, h: th, frameW: W, frameH: H)
+                    / Reframe.fillScale(w: Double(clip.width), h: Double(clip.height), frameW: W, frameH: H)
+                var rotation = cut.rotation + 90 * Double(q)
+                while rotation > 180 { rotation -= 360 }
+                while rotation <= -180 { rotation += 360 }
+                c.rotation = rotation
+                c.scale /= k
+                c.scaleEnd = c.scaleEnd.map { $0 / k }
+                edit.turns[i] = q
+            }
+            let r = reframe(c, w: tw, h: th, frameW: Double(frameWidth), frameH: Double(frameHeight))
             if r != .centred { edit.reframes[i] = r }
         }
 
