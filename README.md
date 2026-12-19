@@ -39,7 +39,7 @@ for this Mac).
     format as the customer's template, and starts their music library with the song.
     **Save This Reel's Logo and Settings for …** updates it; Rename and Delete are in the same menu.
   - Choosing a customer puts on their logo, settings and format, and a song from their library if the reel has none.
-  - **Music library** (♫ button): every song used for the customer, how often and when last, and which is next.
+  - **Music library** (♫ button, or click the song tile): every song used for the customer, how often and when last, and which is next.
     Songs dropped on the window while working for a customer join their library, or add them there
     (Add Songs…, or drop them on the list). **Use** takes one.
   - **Rotation** (⏭ button): songs never used come first, then the one used longest ago. A song counts as used

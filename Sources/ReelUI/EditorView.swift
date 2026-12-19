@@ -30,6 +30,8 @@ public struct EditorView: View {
     @State private var logoDrag: Int64?
     @State private var logoTileTargeted = false
     @State private var songTileTargeted = false
+    /// The song library, opened from the song tile.
+    @State private var showSongLibrary = false
     /// The song's start is being dragged on the timeline.
     @State private var songStartDrag = false
     /// The Custom… length being typed.
@@ -358,8 +360,12 @@ public struct EditorView: View {
             }
             return true
         }
+        .contentShape(Rectangle())
+        .onTapGesture { showSongLibrary = true }
+        .popover(isPresented: $showSongLibrary, arrowEdge: .top) { SongLibraryPopover(project: project) }
         .contextMenu { Button("Remove Song") { project.removeSong() }.disabled(project.song == nil) }
-        .help("The song: drop an audio file here to replace it")
+        .help(project.customer.map { "The song: click for \($0.name)'s music library; drop an audio file here to replace it" }
+              ?? "The song: click for the music library; drop an audio file here to replace it")
     }
 
     func mediaTile<C: View>(title: String, targeted: Bool, filled: Bool, @ViewBuilder content: () -> C,

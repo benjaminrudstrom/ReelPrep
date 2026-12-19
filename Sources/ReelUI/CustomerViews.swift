@@ -75,6 +75,8 @@ struct CustomerBar: View {
 /// and which one is next in the rotation.
 struct CustomerLibraryView: View {
     @Bindable var project: ReelProject
+    /// The window's size: the sheet's by default, smaller in the song tile's popover.
+    var size = CGSize(width: 600, height: 440)
     @Environment(\.dismiss) private var dismiss
     @State private var dropTargeted = false
 
@@ -106,7 +108,7 @@ struct CustomerLibraryView: View {
             }
             .padding(12)
         }
-        .frame(width: 600, height: 440)
+        .frame(width: size.width, height: size.height)
         .overlay {
             if dropTargeted {
                 RoundedRectangle(cornerRadius: 10).strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 3, dash: [8, 5]))
@@ -163,5 +165,25 @@ struct CustomerLibraryView: View {
         p.allowsMultipleSelection = true
         p.message = "Songs for \(project.customer?.name ?? "the customer")"
         if p.runModal() == .OK { project.addToCustomerLibrary(p.urls) }
+    }
+}
+
+/// The song tile's popover: the customer's music library, or (no customer yet) how to get one.
+struct SongLibraryPopover: View {
+    @Bindable var project: ReelProject
+
+    var body: some View {
+        if project.customer != nil {
+            CustomerLibraryView(project: project, size: CGSize(width: 480, height: 380))
+        } else {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Music library").font(.headline)
+                Text("A music library belongs to a customer: choose one, or make one from this reel, in the "
+                     + "customer row above. Their songs then rotate, the ones never used first.")
+                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(14)
+            .frame(width: 320)
+        }
     }
 }
