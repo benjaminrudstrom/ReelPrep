@@ -33,6 +33,22 @@ for this Mac).
   cuts in order with their lengths, in-points, framing, tilt, zoom effect and direction, empty slots, the
   song's start and the logo. The other clips in the same folder come into the library, left out. Changes made
   in Final Cut aren't read, and clips whose names have "%" in them come back as empty slots.
+- **Customers** (under the library, above the logo and the song): a template per customer, so reel after reel
+  for them starts in one click.
+  - **New Customer from This Reel…** saves the reel's logo, settings (cut lengths, longest reel, logos) and
+    format as the customer's template, and starts their music library with the song.
+    **Save This Reel's Logo and Settings for …** updates it; Rename and Delete are in the same menu.
+  - Choosing a customer puts on their logo, settings and format, and a song from their library if the reel has none.
+  - **Music library** (♫ button): every song used for the customer, how often and when last, and which is next.
+    Songs dropped on the window while working for a customer join their library, or add them there
+    (Add Songs…, or drop them on the list). **Use** takes one.
+  - **Rotation** (⏭ button): songs never used come first, then the one used longest ago. A song counts as used
+    when the reel is exported (Export Video or Open in Editor), and keeps the beat it started on, so its part of the
+    song comes back with it.
+  - **Clear All** while working for a customer starts their next reel: their logo and the next song are in place,
+    so only the clips are left to drop.
+  - Kept in ~/Library/Application Support/ReelPrep/Customers, one JSON file per customer (songs by path: a moved
+    song shows as not found).
 - **Library** (left): every clip; the badge is its cut. Right-click to leave a clip out, put it back, or
   remove it.
 - **Timeline** (bottom), on one time scale:
@@ -46,9 +62,19 @@ for this Mac).
     over show greyed after the end ("Doesn't fit").
     Drag cuts to reorder, and drop library clips onto the track. ⌫ takes the selected cut out and leaves
     an empty slot; drop a clip into it (a cut dragged in from the timeline leaves an empty slot behind).
-  - **Song:** half waveform with the beats.
+  - **Song:** half waveform with the beats. The part of the song outside the reel is dimmed.
+  - **Song start:** the green marker at the reel's start. Drag it along the song to start the reel (and the
+    song in it) on another beat, e.g. at the chorus; the cuts follow. Right-click: start at the beat nearest
+    the playhead, or back at the beginning of the song.
   - **Controls:** drag the ruler or the red playhead to scrub, pinch to zoom, space to play the reel.
     ⌘Z undoes beat edits.
+- **Length** (settings bar): "Full length" (as long as the clips and the song allow) or a longest reel in
+  seconds (10, 15, 20, 30, 45, 60 s from the menu, then ± a second at a time). The reel ends on the last cut that
+  fits, and the song is cut there: in the editor's project and in Export Video, where it fades out over its last
+  second. Play stops at the reel's end (started from outside the reel, the song plays on).
+- **Loop** (next to Play): plays only the reel's part of the song, from the green start marker to the reel's end,
+  over and over until stopped; the preview follows. Moving the start or changing the length while it loops
+  takes effect at once.
 - **Selected cut** (middle): the clip's filmstrip with the yellow window to slide. **Reverse** plays the
   cut backwards (the window's part of the clip, last frame first); the first time, a backwards preview copy
   is made, which takes a few seconds.

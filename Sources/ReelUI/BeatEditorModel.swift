@@ -36,6 +36,14 @@ public final class BeatEditorModel {
     public var snapTaps = true
     public var message: String?
 
+    /// The reel's part of the song, in song seconds (set by the app). Play started inside it stops at its end;
+    /// Play with the playhead at its end starts over from its start. Started outside it, the song plays on.
+    @ObservationIgnored public var playRange: ClosedRange<Double>?
+    /// Where the current playback stops (the reel's end), if it started inside the reel.
+    @ObservationIgnored private var stopAt: Double?
+    /// Playing the reel's part of the song over and over (Loop), until stopped.
+    public private(set) var looping = false
+
     private var player: AVAudioPlayer?
     /// While playing: the audio device's clock and the song time at the moment playback started, so the
     /// playhead moves smoothly with the sound (AVAudioPlayer.currentTime advances in uneven steps).
@@ -149,8 +157,11 @@ public final class BeatEditorModel {
             p.pause()
             playing = false
             anchor = nil
+            looping = false
         } else {
-            if playhead >= duration - 0.05 { playhead = 0 }
+            if let r = playRange, abs(playhead - r.upperBound) < 0.05 { playhead = r.lowerBound }
+            else if playhead >= duration - 0.05 { playhead = playRange?.lowerBound ?? 0 }
+            stopAt = playRange.flatMap { $0.contains(playhead) && playhead < $0.upperBound - 0.05 ? $0.upperBound : nil }
             p.currentTime = playhead
             let start = p.deviceCurrentTime + 0.02
             p.play(atTime: start)
@@ -163,6 +174,28 @@ public final class BeatEditorModel {
         player?.stop()
         playing = false
         anchor = nil
+        stopAt = nil
+        looping = false
+    }
+
+    /// Loop: plays the reel's part of the song (`playRange`) from its start, over and over, until stopped.
+    /// Pressed again while looping it stops; pressed while playing normally it switches to looping.
+    public func toggleLoop() {
+        if playing {
+            let wasLooping = looping
+            togglePlay()
+            if wasLooping { return }
+        }
+        guard let r = playRange, let p = player else { return }
+        looping = true
+        playhead = r.lowerBound
+        stopAt = r.upperBound
+        p.currentTime = playhead
+        let start = p.deviceCurrentTime + 0.02
+        p.play(atTime: start)
+        anchor = (start, playhead)
+        playing = true
+        onPlayheadMove?()
     }
 
     /// The song time now: from the audio device's clock while playing.
@@ -175,7 +208,17 @@ public final class BeatEditorModel {
     public func tick() {
         guard playing, let p = player, let a = anchor else { return }
         let t = now
-        if t >= duration || (!p.isPlaying && p.deviceCurrentTime > a.device + 0.2) {
+        // Looping, the reel's end as it is now (the start or the length may change while it plays).
+        let end = looping ? playRange?.upperBound : stopAt
+        if looping, let r = playRange, t >= r.upperBound || t < r.lowerBound - 0.05 {
+            // Back to the reel's start.
+            seek(to: r.lowerBound)
+            return
+        } else if let e = end, t >= e {
+            // The reel's end: stop there (the song is cut to the reel).
+            stop()
+            playhead = e
+        } else if t >= duration || (!p.isPlaying && p.deviceCurrentTime > a.device + 0.2) {
             stop()
             playhead = duration
         } else {
@@ -190,6 +233,8 @@ public final class BeatEditorModel {
             p.currentTime = playhead
             if playing { anchor = (p.deviceCurrentTime, playhead) }
         }
+        // Scrubbed out of the reel while playing: the song plays on past the reel's end.
+        if let r = playRange, !r.contains(playhead) { stopAt = nil }
         onPlayheadMove?()
     }
 
