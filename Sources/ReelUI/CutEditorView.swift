@@ -5,24 +5,37 @@ import FCPXMLKit
 import ReelCore
 import ReelMedia
 
-/// A cut's zoom effect in its proxy's time: scale `from` at `start` (seconds) to `to` after `duration`.
-struct PushAnimation: Equatable, Sendable {
-    var start: Double, duration: Double, from: Double, to: Double
+/// What the preview does to a cut's frames, as the export does: the steadying (by the clip's own time) and the zoom
+/// effect (in the proxy's time: scale `from` at `start` seconds to `to` after `duration`).
+struct FrameEffect: Equatable, Sendable {
+    struct Push: Equatable, Sendable { var start: Double, duration: Double, from: Double, to: Double }
+    var push: Push?
+    var steady: Steadying?
+    /// The proxy plays the clip backwards and is this long: its time t is the clip's time length - t.
+    var backwardsLength: Double?
 
-    /// A video composition that zooms each frame at that frame's own time, as the export does. Baked into
-    /// the frames, the zoom can't drift from the picture: a scale set on the layer (from the main thread
-    /// or by Core Animation on the item's clock) ran smoothly while the video moves in frame steps, and
-    /// ran ahead of the picture while scrubbing, which wobbled.
+    var isEmpty: Bool { push == nil && steady == nil }
+
+    /// A video composition that changes each frame at that frame's own time. Baked into the frames, the zoom can't
+    /// drift from the picture: a scale set on the layer (from the main thread or by Core Animation on the item's
+    /// clock) ran smoothly while the video moves in frame steps, and ran ahead of the picture while scrubbing.
     func composition(for asset: AVAsset) async -> AVVideoComposition? {
-        let p = self
+        let e = self
         return try? await AVMutableVideoComposition.videoComposition(with: asset) { request in
-            let t = (request.compositionTime.seconds - p.start) / p.duration
-            let s = p.from + (p.to - p.from) * min(max(t, 0), 1)
-            let image = request.sourceImage, e = image.extent
-            let zoom = CGAffineTransform(translationX: -e.midX, y: -e.midY)
-                .concatenating(CGAffineTransform(scaleX: s, y: s))
-                .concatenating(CGAffineTransform(translationX: e.midX, y: e.midY))
-            request.finish(with: image.transformed(by: zoom).cropped(to: e), context: nil)
+            let image = request.sourceImage, r = image.extent
+            let now = request.compositionTime.seconds
+            var m = CGAffineTransform(translationX: -r.midX, y: -r.midY)
+            if let steady = e.steady {
+                let t = e.backwardsLength.map { $0 - now } ?? now
+                m = m.concatenating(steady.centredTransformYUp(w: r.width, h: r.height, at: t))
+            }
+            if let p = e.push {
+                let k = (now - p.start) / p.duration
+                let s = p.from + (p.to - p.from) * min(max(k, 0), 1)
+                m = m.concatenating(CGAffineTransform(scaleX: s, y: s))
+            }
+            m = m.concatenating(CGAffineTransform(translationX: r.midX, y: r.midY))
+            request.finish(with: image.transformed(by: m).cropped(to: r), context: nil)
         }
     }
 }
@@ -61,9 +74,9 @@ final class CutPlayer {
     /// The other player, loaded and waiting at the start of this cut.
     private var prepared: Int?
 
-    /// The zoom effect of the cut a proxy is shown for (set by the editor).
-    @ObservationIgnored var zoomEffect: ((URL) -> PushAnimation?)?
-    @ObservationIgnored private var zoomOn: [ObjectIdentifier: PushAnimation] = [:]
+    /// The steadying and zoom effect of the cut a proxy is shown for (set by the editor).
+    @ObservationIgnored var zoomEffect: ((URL) -> FrameEffect?)?
+    @ObservationIgnored private var zoomOn: [ObjectIdentifier: FrameEffect] = [:]
 
     init() { players.forEach { $0.isMuted = true } }
 
@@ -79,7 +92,7 @@ final class CutPlayer {
 
     private func applyZoom(_ i: Int) {
         guard let url = urls[i], let item = players[i].currentItem else { return }
-        let id = ObjectIdentifier(item), push = zoomEffect?(url)
+        let id = ObjectIdentifier(item), push = zoomEffect?(url).flatMap { $0.isEmpty ? nil : $0 }
         guard push != zoomOn[id] else { return }
         zoomOn[id] = push
         guard let push else { item.videoComposition = nil; return }
@@ -498,6 +511,14 @@ struct CutDetailView: View {
             if project.reversed.contains(cut.clip.url) && project.reversedProxies[cut.clip.url] == nil {
                 ProgressView().controlSize(.small).help("Making the backwards preview copy…")
             }
+            Toggle(isOn: Binding(get: { !project.unsteady.contains(cut.clip.url) }, set: { on in
+                if on { project.unsteady.remove(cut.clip.url) } else { project.unsteady.insert(cut.clip.url) }
+            })) { Label("Stabilize", systemImage: "hand.raised.slash") }
+                .toggleStyle(.switch).controlSize(.small)
+                .help(stabilizeHelp)
+            if !project.unsteady.contains(cut.clip.url) && project.steadyings[cut.clip.url] == nil {
+                ProgressView().controlSize(.small).help("Measuring the camera's shake…")
+            }
             Divider().frame(height: 16)
             // A clip filmed turned (portrait written as landscape): a quarter turn at a time.
             Button { project.turn(cut.clip.url, by: -1) } label: { Image(systemName: "rotate.left") }
@@ -513,6 +534,14 @@ struct CutDetailView: View {
             }
             Spacer()
         }
+    }
+
+    var stabilizeHelp: String {
+        var h = "Steady the shake (in the preview and the video export; Final Cut stabilizes it itself)"
+        if let s = project.steadyings[cut.clip.url], !project.unsteady.contains(cut.clip.url) {
+            h += String(format: ". Zooms in %.0f %% to hide the edges", (s.zoom - 1) * 100)
+        }
+        return h
     }
 
     /// The clips from the same camera as this one (by model), this one included.

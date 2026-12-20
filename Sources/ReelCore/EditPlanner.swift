@@ -284,7 +284,8 @@ public enum EditPlanner {
 public enum ReelTimelineBuilder {
     public static func timeline(plan: ReelPlan, clips: [ClipInfo], song: SongInfo, logo: LogoInfo?,
                                 settings: PlanSettings, projectName: String, eventName: String = "ReelPrep",
-                                transforms: [Int: FCPTransform] = [:], format: FCPFormat = .reel2997) -> FCPTimeline {
+                                transforms: [Int: FCPTransform] = [:], format: FCPFormat = .reel2997,
+                                unsteady: Set<Int> = []) -> FCPTimeline {
         let fd = plan.frameDuration
         var assets: [FCPAsset] = []
         var assetOfClip: [Int: Int] = [:]
@@ -299,7 +300,7 @@ public enum ReelTimelineBuilder {
             clips[s.clipIndex].isPlaceholder ? FCPSpineClip.gap(duration: fd * (s.endFrame - s.startFrame)) :
             FCPSpineClip(assetIndex: assetOfClip[s.clipIndex]!, name: clips[s.clipIndex].name,
                          duration: fd * (s.endFrame - s.startFrame), sourceIn: s.sourceIn, speed: s.speed,
-                         transform: transforms[s.clipIndex] ?? .identity, stabilize: settings.stabilize, volumeDB: -96,  // clip sound always muted (the user, 2026-11-10)
+                         transform: transforms[s.clipIndex] ?? .identity, stabilize: settings.stabilize && !unsteady.contains(s.clipIndex), volumeDB: -96,  // clip sound always muted (the user, 2026-11-10)
                          reversed: s.reversed)
         }
 

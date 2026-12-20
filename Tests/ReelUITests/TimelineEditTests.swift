@@ -127,6 +127,26 @@ import FCPXMLKit
         #expect(p.turns(of: a.url) == 0 && p.document.turns?[ReelDocument.key(a.url)] == nil)
     }
 
+    @Test func stabilizationOffForAClipIsInTheTimelineSavedAndUndone() async throws {
+        let p = ReelProject()
+        let a = clip("A"), b = clip("B")
+        p.setClipsForTesting([a, b])
+        p.setSongForTesting(SongInfo(url: URL(fileURLWithPath: "/tmp/song.m4a"), name: "song", duration: RationalTime(30),
+                                     channels: 2, sampleRate: 44100), beats: (1...59).map { Double($0) * 0.5 })
+        #expect(try #require(try p.timeline(name: "T", forFinalCut: false)).clips.allSatisfy(\.stabilize))
+        p.unsteady.insert(a.url)
+        let tl = try #require(try p.timeline(name: "T", forFinalCut: false))
+        // Final Cut gets no stabilization for A only (its own, in the FCPXML; ReelPrep's in the render).
+        #expect(tl.clips.map { tl.assets[$0.assetIndex].url == a.url ? !$0.stabilize : $0.stabilize }.allSatisfy { $0 })
+        #expect(p.steadying(for: a.url) == nil)
+        let doc = p.document
+        #expect(doc.unsteady == [ReelDocument.key(a.url)])
+        #expect(try JSONDecoder().decode(ReelDocument.self, from: JSONEncoder().encode(doc)) == doc)
+        try await Task.sleep(for: .milliseconds(700))
+        p.undo()
+        #expect(p.unsteady.isEmpty && p.document.unsteady == nil)
+    }
+
     @Test func eachShapeKeepsItsOwnFramingAndCropsFromLandscape() throws {
         let p = ReelProject()
         let a = clip("A"), b = clip("B")

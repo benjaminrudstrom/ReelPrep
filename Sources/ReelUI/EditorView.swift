@@ -157,6 +157,9 @@ public struct EditorView: View {
             cutPlayer.refreshZoom()
         }
         .onChange(of: cut?.neededSeconds) { if !followingPlayhead { syncWindow(cut) } }
+        // A clip measured, or its stabilization switched: the preview shows it steadied (or not).
+        .onChange(of: project.steadyings.count) { cutPlayer.refreshZoom() }
+        .onChange(of: project.unsteady) { cutPlayer.refreshZoom() }
         .onChange(of: project.beats.playing) { followPlayhead(plan) }
     }
 
@@ -231,8 +234,8 @@ public struct EditorView: View {
                              next: next)
     }
 
-    /// The zoom effect of the cut a proxy belongs to, in the proxy's time.
-    func zoomEffect(_ proxy: URL) -> PushAnimation? {
+    /// The steadying and zoom effect of the cut a proxy belongs to.
+    func zoomEffect(_ proxy: URL) -> FrameEffect? {
         let backwards = project.reversedProxies.values.contains(proxy)
         guard let url = (backwards ? project.reversedProxies : project.proxies).first(where: { $0.value == proxy })?.key,
               let c = project.clips.first(where: { $0.url == url }) else { return nil }
@@ -240,8 +243,12 @@ public struct EditorView: View {
         let cut = CutContext(clip: c, slot: project.slot(for: url, in: plan), plan: plan,
                              backwards: backwards && project.previewBackwards(url))
         let r = project.reframe(for: c)
-        guard r.push != 0, cut.neededSeconds > 0 else { return nil }
-        return PushAnimation(start: cut.playStart, duration: cut.neededSeconds, from: r.pushScale(at: 0), to: r.pushScale(at: 1))
+        var e = FrameEffect(steady: project.steadying(for: url))
+        if e.steady != nil, backwards { e.backwardsLength = c.duration.seconds }
+        if r.push != 0, cut.neededSeconds > 0 {
+            e.push = .init(start: cut.playStart, duration: cut.neededSeconds, from: r.pushScale(at: 0), to: r.pushScale(at: 1))
+        }
+        return e
     }
 
     func loadPlayer(_ cut: CutContext?) {
@@ -515,7 +522,7 @@ public struct EditorView: View {
                 Text("Rendering…").font(.caption).foregroundStyle(.secondary).fixedSize()
             }
             Button { videoPanel() } label: { Label("Export Video", systemImage: "film").fixedSize() }
-                .help("Render the reel to a video file, ready to post: no stabilization or grading (⇧⌘E)")
+                .help("Render the reel to a video file, ready to post: steadied, not graded (⇧⌘E)")
                 .disabled(plan.slots.isEmpty || project.renderProgress != nil)
                 .keyboardShortcut("e", modifiers: [.command, .shift])
             Menu {
@@ -611,7 +618,7 @@ public struct EditorView: View {
         p.directoryURL = project.exportFolder
         p.nameFieldStringValue = project.exportName + ".mp4"
         p.message = "\(project.shape.width)×\(project.shape.height) H.264 with the song, ready to post. "
-            + "No stabilization or grading: use your editor for those."
+            + "Steadied, not graded: use your editor for grading."
         let both = bothCheckbox(p)
         if p.runModal() == .OK, let url = p.url {
             let b = remember(both)

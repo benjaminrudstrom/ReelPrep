@@ -187,6 +187,21 @@ enum TestMedia {
         #expect(abs(corner.x - 1080) < 1e-6 && abs(corner.y) < 1e-6)
     }
 
+    /// The steadying moves and zooms the upright picture before the fill: a shift of 1 % of the picture's width moves
+    /// it 1 % of its filled width on the reel, and its zoom scales the fill.
+    @Test func steadyingMovesThePictureBeforeTheFill() {
+        let steady = Steadying(times: [0], dx: [0.01], dy: [0], angle: [0], zoom: 1.1)
+        let natural = CGSize(width: 1920, height: 1080)
+        let plain = ReelRenderer.placement(natural: natural, preferred: .identity, transform: .identity, scale: 1, frameW: 1080, frameH: 1920)
+        let m = ReelRenderer.placement(natural: natural, preferred: .identity, transform: .identity, scale: 1, frameW: 1080, frameH: 1920,
+                                       steady: steady.centredTransform(w: 1920, h: 1080, at: 0))
+        let f = 1920.0 / 1080  // the fill: the clip's height to the frame's
+        let c0 = CGPoint(x: 960, y: 540).applying(plain), c1 = CGPoint(x: 960, y: 540).applying(m)
+        #expect(abs(c0.x - 540) < 1e-6 && abs(c1.x - (540 + 0.01 * 1920 * 1.1 * f)) < 1e-6 && abs(c1.y - 960) < 1e-6)
+        let box = CGRect(origin: .zero, size: natural).applying(m)
+        #expect(abs(box.height - 1920 * 1.1) < 1e-6)
+    }
+
     /// Final Cut's position is y up in percent of the height; the output has y down.
     @Test func positionMovesUpForPositiveY() {
         let m = ReelRenderer.placement(natural: CGSize(width: 1080, height: 1920), preferred: .identity,

@@ -4,11 +4,13 @@ import Foundation
 import ImageIO
 import QuartzCore
 import FCPXMLKit
+import ReelCore
 
 /// Renders a reel straight to a video file, for reels that need no grading: the same timeline the FCPXML is
 /// written from (cuts with their in-points, 50 % slow motion, framing, tilt and zoom effect, empty slots
-/// black, the logo over the intro and outro, the song with its beat-cut length), with AVFoundation.
-/// What Final Cut adds and this doesn't: stabilization, colour grading, titles. Output is SDR Rec. 709
+/// black, the logo over the intro and outro, the song with its beat-cut length), with AVFoundation; clips marked
+/// for stabilization are steadied with their `Steadying` (ReelPrep's own, measured with Vision).
+/// What Final Cut adds and this doesn't: colour grading, titles. Output is SDR Rec. 709
 /// (HDR iPhone clips are converted), H.264 in an .mp4 or .mov, at the timeline's size and frame rate.
 public enum ReelRenderer {
     public enum RenderError: Error, CustomStringConvertible {
@@ -22,7 +24,8 @@ public enum ReelRenderer {
     }
 
     /// Renders `timeline` to `url`; `progress` goes from 0 to 1. The song fades out over its last `songFadeOut` seconds.
-    public static func render(_ timeline: FCPTimeline, to url: URL, songFadeOut: Double = 1,
+    /// `steadying`: by clip file, for the cuts marked for stabilization.
+    public static func render(_ timeline: FCPTimeline, to url: URL, songFadeOut: Double = 1, steadying: [URL: Steadying] = [:],
                               progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws {
         // Reversed cuts: their part of the original, written backwards to temporary files first.
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("ReelPrep-reversed-\(UUID().uuidString)")
@@ -37,7 +40,8 @@ public enum ReelRenderer {
                                        bitRate: 60_000_000, to: out)
             reversedFiles[i] = out
         }
-        let (composition, videoComposition, audioMix) = try await build(timeline, songFadeOut: songFadeOut, reversedFiles: reversedFiles)
+        let (composition, videoComposition, audioMix) = try await build(timeline, songFadeOut: songFadeOut, reversedFiles: reversedFiles,
+                                                                         steadying: steadying)
         try? FileManager.default.removeItem(at: url)
         guard let session = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetHighestQuality) else {
             throw RenderError.failed("no export session")
@@ -64,8 +68,10 @@ public enum ReelRenderer {
 
     /// The composition, its video composition (framing, logo) and audio mix (the song's fade-out).
     /// `reversedFiles`: for reversed cuts (by index in `t.clips`), their source range already written backwards
-    /// (`Reverser`); without one, a reversed cut plays forwards.
-    public static func build(_ t: FCPTimeline, songFadeOut: Double = 1, reversedFiles: [Int: URL] = [:]) async throws
+    /// (`Reverser`); without one, a reversed cut plays forwards. `steadying`: by clip file, applied frame by frame to the
+    /// cuts marked for stabilization.
+    public static func build(_ t: FCPTimeline, songFadeOut: Double = 1, reversedFiles: [Int: URL] = [:],
+                             steadying: [URL: Steadying] = [:]) async throws
         -> (AVMutableComposition, AVMutableVideoComposition, AVMutableAudioMix?) {
         let W = Double(t.format.width), H = Double(t.format.height)
         let composition = AVMutableComposition()
@@ -118,7 +124,24 @@ public enum ReelRenderer {
                 let place = { (scale: Double) in
                     placement(natural: natural, preferred: preferred, transform: c.transform, scale: scale, frameW: W, frameH: H)
                 }
-                if let end = c.transform.scaleEnd, end != c.transform.scale {
+                if c.stabilize, let steady = steadying[a.url], steady.zoom > 1 || steady.dx.contains(where: { $0 != 0 }) {
+                    // Frame by frame: the steadying at each output frame's source time, the zoom effect's scale with it.
+                    let fd = (t.format.frameDuration ?? .fd29_97).seconds
+                    let frames = max(1, Int((duration.seconds / fd).rounded()))
+                    let first = (c.sourceIn - a.start).seconds, speed = c.speed.seconds, length = used.seconds
+                    let shown = CGRect(origin: .zero, size: natural).applying(preferred)
+                    let end = c.transform.scaleEnd ?? c.transform.scale
+                    for k in 0..<frames {
+                        let u = Double(k) * fd
+                        // A reversed cut's copy runs from the range's end back to its start.
+                        let source = reversedFile != nil ? first + max(0, length - u * speed) : first + u * speed
+                        let scale = c.transform.scale + (end - c.transform.scale) * Double(k) / Double(frames)
+                        let m = placement(natural: natural, preferred: preferred, transform: c.transform, scale: scale,
+                                          frameW: W, frameH: H,
+                                          steady: steady.centredTransform(w: abs(shown.width), h: abs(shown.height), at: source))
+                        layer.setTransform(m, at: cursor + CMTime(seconds: u, preferredTimescale: 600_000))
+                    }
+                } else if let end = c.transform.scaleEnd, end != c.transform.scale {
                     layer.setTransformRamp(fromStart: place(c.transform.scale), toEnd: place(end), timeRange: range)
                 } else {
                     layer.setTransform(place(c.transform.scale), at: cursor)
@@ -194,14 +217,16 @@ public enum ReelRenderer {
 
     /// Where a clip's frames go in the output: upright (the track's own rotation), centred, scaled to fill the
     /// frame times `scale`, turned counter-clockwise by the rotation, and moved by the position (Final Cut's
-    /// units: percent of the frame height, y up). Output coordinates have y down.
+    /// units: percent of the frame height, y up). Output coordinates have y down. `steady`: the steadying, in
+    /// coordinates centred on the upright picture (`Steadying.centredTransform`), before all that.
     public static func placement(natural: CGSize, preferred: CGAffineTransform, transform: FCPTransform, scale: Double,
-                                 frameW W: Double, frameH H: Double) -> CGAffineTransform {
+                                 frameW W: Double, frameH H: Double, steady: CGAffineTransform = .identity) -> CGAffineTransform {
         let shown = CGRect(origin: .zero, size: natural).applying(preferred)
         let w = abs(shown.width), h = abs(shown.height)
         let f = max(W / w, H / h) * scale
         return preferred
             .concatenating(CGAffineTransform(translationX: -shown.minX - w / 2, y: -shown.minY - h / 2))
+            .concatenating(steady)
             .concatenating(CGAffineTransform(scaleX: f, y: f))
             .concatenating(CGAffineTransform(rotationAngle: -transform.rotation * .pi / 180))
             .concatenating(CGAffineTransform(translationX: W / 2 + transform.positionX / 100 * H,

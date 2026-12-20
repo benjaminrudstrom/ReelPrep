@@ -19,6 +19,8 @@ public struct ReelDocument: Codable, Equatable, Sendable {
     public var reversed: [String] = []
     /// Clips filmed turned: quarter turns clockwise (nil in files from before turning).
     public var turns: [String: Int]?
+    /// Clips left unsteadied (stabilization off; nil in files from before it could be turned off).
+    public var unsteady: [String]?
     public var settings = PlanSettings()
     /// The beats as they were (corrected on the timeline or not); nil: the song's own.
     public var beats: [Double]?

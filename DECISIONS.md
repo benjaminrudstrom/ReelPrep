@@ -310,3 +310,29 @@ Choices made here:
 - Turning starts the position over in the middle (zoom, tilt and push kept): an offset meant for the wide clip
   means nothing on the turned one. Saved with the edit (`turns`, nil in older files) and undone like other edits.
 
+## 2026-12-20 — ReelPrep's own stabilization
+
+- Neither camera in use writes motion data a stabilizer could use: the iPhone's Camera app keeps no gyro track
+  (orientation, faces, illuminance only), and the original R6's MP4s hold just video and timecode. So the shake is
+  measured from the picture: Apple's Vision framework (`VNHomographicImageRegistrationRequest`), frame to frame, on
+  a 480 px upright copy. Vision ships with macOS, so nothing is bundled and nothing leaves the Mac.
+- From the registration only the shift of the picture's centre and its roll are kept (no scale or perspective):
+  hand shake is that, and a fuller warp wobbles on parallax. A match that moves more than a fifth of the picture or
+  turns more than 8° between two frames is taken as a failed match, not shake.
+- The camera path is smoothed with a Gaussian of 1 s (ends mirrored so the path doesn't bend there); each frame is
+  moved and turned onto the smooth path, and zoomed by the least that keeps the frame covered over the whole clip.
+  If that's more than 12 %, the smoothing narrows (0.6, 0.35, 0.2 s) so a big swing is followed rather than fought;
+  failing that the corrections are scaled down. A steady pan needs no correction and no zoom.
+- Measured once per clip, in the background after the preview copies (from them: same timing, quick to decode;
+  about 230 frames a second on 4K originals), kept in ~/Library/Caches/ReelPrep/Motion. Export Video measures any
+  clip still missing before it renders.
+- Applied where ReelPrep makes the picture: the preview (the frame composition that already did the zoom effect)
+  and Export Video (a transform per output frame, at its source time, reversed cuts mapped backwards). The steadying
+  works on the upright picture before the fill, turn, framing and zoom effect, so those behave as before.
+- One switch per clip, on by default (as Final Cut's stabilization always was): off, the FCPXML leaves out
+  `adjust-stabilization` for that clip too. Final Cut keeps doing its own in the FCPXML (better, and the user
+  grades there anyway); the FCP7 XML still carries none. Saved with the edit (`unsteady`, nil in older files).
+- Measured on real clips rendered vertical: the remaining shake fell 35–65 % on three handheld iPhone 17 Pro clips
+  (whose own stabilization had already run); R6 clips with IBIS on had little to take out. No black edges in any
+  render.
+

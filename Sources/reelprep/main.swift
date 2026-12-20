@@ -34,12 +34,12 @@ Options:
   --detect               Use ReelPrep's own beat detection, ignoring hand-corrected and Final Cut's beats.
                          (By default: beats corrected in ReelPrepApp, else Final Cut's Beat Detection, else ReelPrep's.)
   --write-beats <file>   Save the detected beat times (to correct by hand and pass back with --beats).
-  --no-stabilize         Leave out FCP's automatic stabilization.
+  --no-stabilize         No stabilization (Final Cut's in the FCPXML, ReelPrep's own in --render).
   --no-music, --no-logo, --no-retime
                          Leave the song / the logo / the 50 % slow motion out of the FCPXML (for tracking down
                          import problems; beats still come from the song).
   --open                 Open the result in the editor (Resolve: started, the file shown to import).
-  --render <file.mp4>    Render the reel to a video file instead (no grading or stabilization; .mp4 or .mov).
+  --render <file.mp4>    Render the reel to a video file instead (steadied, not graded; .mp4 or .mov).
                          With --out as well, the project file is written too.
   --landscape            A 16:9 landscape reel (1920×1080) instead of the vertical 9:16 one.
   --tilt D               Tilt every cut D degrees (counter-clockwise), cropped to fill.
@@ -316,7 +316,15 @@ func fmt(_ s: Double) -> String { String(format: "%.2f s", s) }
         let videoURL = expand(r)
         print("Rendering \(videoURL.lastPathComponent)…")
         let start = Date()
-        try await ReelRenderer.render(timeline, to: videoURL)
+        var steady: [URL: Steadying] = [:]
+        if o.settings.stabilize {
+            for a in timeline.assets where timeline.clips.contains(where: { $0.stabilize && timeline.assets.indices.contains($0.assetIndex)
+                                                                            && timeline.assets[$0.assetIndex].url == a.url }) {
+                let source = Proxies.exists(for: a.url) ? Proxies.url(for: a.url) : nil
+                if let path = try? await MotionAnalyzer.path(for: a.url, source: source) { steady[a.url] = Stabilizer.steadying(path) }
+            }
+        }
+        try await ReelRenderer.render(timeline, to: videoURL, steadying: steady)
         print(String(format: "Wrote %@ in %.1f s", videoURL.path, Date().timeIntervalSince(start)))
         if o.out == nil { return }
     }

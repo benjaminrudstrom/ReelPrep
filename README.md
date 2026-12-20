@@ -91,6 +91,11 @@ for this Mac).
   a clip that is a degree or two off (slider, arrows in 0.1° steps, or rotate with two fingers; ±10°), with a
   level grid while tilting. The crop follows: the clip is scaled just enough that no corner shows.
   Effect: a slow zoom in or out over the whole cut (1-10 %, 3 % standard), played in the preview.
+- **Stabilize** (a switch per clip, on by default): ReelPrep measures each clip's shake on the Mac with Apple's
+  Vision framework (a second or two a clip, in the background after loading, kept for next time) and steadies it
+  in the preview and in Export Video: the camera follows a smooth path, a slow pan stays a pan, and the clip zooms
+  in just enough to hide the edges (at most 12 %; the switch's tooltip says how much). In the FCPXML the switch
+  turns Final Cut's own stabilization on or off for the clip; Premiere and Resolve get none (add it there).
 - **Open in Editor** (⌘E): writes the project (by default into the shoot folder) and opens it in the editor
   picked with the button's arrow (remembered): Final Cut Pro, Premiere Pro or DaVinci Resolve.
   - Final Cut Pro: an FCPXML, into the library you used last. Empty slots become gaps, the zoom effect is
@@ -104,7 +109,7 @@ for this Mac).
   - **Vertical and landscape side by side** (checkbox in the save panel, remembered): both formats, as
     "Name vertical" and "Name landscape" in the same folder. The same for Export Video.
 - **Export Video** (⇧⌘E): renders the reel to an .mp4 (1080×1920 or 1920×1080, 29.97 fps, H.264, SDR Rec. 709, the song
-  fading over its last second) and shows it in the Finder. No stabilization or grading: that's what the editor
+  fading over its last second) and shows it in the Finder, steadied (below). No grading: that's what the editor
   is for. The command line does the same with `--render reel.mp4` (plus `--tilt`, `--zoom-effect` and `--landscape`).
 
 `open dist/ReelPrep.app --args <files…>` starts with those files, as if dropped.
@@ -157,7 +162,7 @@ warnings, and validates the FCPXML against the DTD inside Final Cut Pro before w
 - 50/59.94/60 fps clips at 50 % speed (a `timeMap`), so a 1 s cut uses 0.5 s of footage. Other rates
   play at 100 % and Final Cut conforms 24/25 fps.
 - Clips fill the frame (conform "fill"); position and scale come from the reframing (centred for now).
-- Automatic stabilization on every clip. Clip sound muted (−96 dB).
+- Automatic stabilization on every clip (unless its Stabilize switch is off). Clip sound muted (−96 dB).
 - Reversed cuts as a `timeMap` running backwards over the same part of the clip.
 - Clip starts on the project's frames (29.97), so Final Cut doesn't warn about edit frame boundaries.
 - The song on its own lane from the first frame, trimmed to the reel, with a marker on every beat and

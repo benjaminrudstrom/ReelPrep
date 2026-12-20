@@ -41,6 +41,11 @@ public final class ReelProject {
     public var reversed: Set<URL> = [] { didSet { edited(); makeReversedProxies() } }
     /// Clips filmed turned (a camera that writes portrait as landscape): quarter turns clockwise, 1–3.
     public private(set) var turns: [URL: Int] = [:] { didSet { edited() } }
+    /// Clips with stabilization off (Final Cut's in the FCPXML, ReelPrep's own in the preview and the video render).
+    public var unsteady: Set<URL> = [] { didSet { edited() } }
+    /// The clips' measured camera paths, made smooth: what the preview and the render steady them with.
+    public private(set) var steadyings: [URL: Steadying] = [:]
+    @ObservationIgnored private var measuring: Set<URL> = []
     /// The preview copies played backwards, for the reversed clips (made when a clip is first reversed).
     public private(set) var reversedProxies: [URL: URL] = [:]
     @ObservationIgnored private var reversing: Set<URL> = []
@@ -71,6 +76,7 @@ public final class ReelProject {
         var shape: ReelShape = .vertical, shelvedReframes: [URL: Reframe] = [:]
         var halfBeatCounts: [URL: Int], reversed: Set<URL>, settings: PlanSettings, beats: BeatList
         var turns: [URL: Int] = [:]
+        var unsteady: Set<URL> = []
     }
     @ObservationIgnored private var undoStack: [EditState] = []
     @ObservationIgnored private var redoStack: [EditState] = []
@@ -108,7 +114,7 @@ public final class ReelProject {
     var state: EditState {
         EditState(clipURLs: clipURLs, clips: clips, excluded: excluded, inPoints: inPoints, reframes: reframes,
                   shape: shape, shelvedReframes: shelvedReframes, halfBeatCounts: halfBeatCounts,
-                  reversed: reversed, settings: settings, beats: beats.beats, turns: turns)
+                  reversed: reversed, settings: settings, beats: beats.beats, turns: turns, unsteady: unsteady)
     }
 
     /// Called on every edit: the first change of a step saves the state before it.
@@ -160,6 +166,7 @@ public final class ReelProject {
         halfBeatCounts = s.halfBeatCounts
         reversed = s.reversed
         turns = s.turns
+        unsteady = s.unsteady
         settings = s.settings
         beats.restore(s.beats)
         recording = true
@@ -262,6 +269,7 @@ public final class ReelProject {
         halfBeatCounts[url] = nil
         reversed.remove(url)
         turns[url] = nil
+        unsteady.remove(url)
         if selectedClip == url { selectedClip = nil }
     }
 
@@ -305,6 +313,7 @@ public final class ReelProject {
         halfBeatCounts = [:]
         reversed = []
         turns = [:]
+        unsteady = []
         songURL = nil
         song = nil
         selectedClip = nil
@@ -385,6 +394,36 @@ public final class ReelProject {
         }
         if selectedClip == nil {
             selectedClip = plan.slots.first.flatMap { reelClips[safe: $0.clipIndex]?.url } ?? clips.first { !$0.isPlaceholder }?.url
+        }
+        measureMotion()
+    }
+
+    /// A clip's steadying, once its camera path has been measured (nil before, or with stabilization off).
+    public func steadying(for url: URL) -> Steadying? { unsteady.contains(url) ? nil : steadyings[url] }
+
+    /// Measures the camera paths the clips don't have yet, one at a time in the background (from the preview copies,
+    /// kept on disk), so the preview shows them steadied and the render doesn't wait.
+    func measureMotion() {
+        let todo = clips.filter { !$0.isPlaceholder && $0.url.isFileURL && steadyings[$0.url] == nil && !measuring.contains($0.url) }.map(\.url)
+        guard !todo.isEmpty else { return }
+        measuring.formUnion(todo)
+        Task { @MainActor in
+            for url in todo {
+                let source = proxies[url]
+                let path = await Task.detached(priority: .utility) { try? await MotionAnalyzer.path(for: url, source: source) }.value
+                if let path { steadyings[url] = Stabilizer.steadying(path) }
+                measuring.remove(url)
+            }
+        }
+    }
+
+    /// Measures, now, the clips of the reel that are steadied and not measured yet (before a render).
+    func measureForRender(progress: (Double) -> Void) async {
+        let todo = reelClips.filter { !$0.isPlaceholder && $0.url.isFileURL && !unsteady.contains($0.url) && steadyings[$0.url] == nil }
+        for (i, c) in todo.enumerated() {
+            progress(Double(i) / Double(max(todo.count, 1)))
+            let source = proxies[c.url]
+            if let path = try? await MotionAnalyzer.path(for: c.url, source: source) { steadyings[c.url] = Stabilizer.steadying(path) }
         }
     }
 
@@ -736,8 +775,10 @@ public final class ReelProject {
         for (i, c) in reel.enumerated() {
             transforms[i] = framing(of: c, in: s).fcpTransform(w: Double(c.width), h: Double(c.height), turns: turns(of: c.url), in: s)
         }
+        let unsteadied = Set(reel.indices.filter { unsteady.contains(reel[$0].url) })
         return ReelTimelineBuilder.timeline(plan: plan, clips: exportClips, song: song, logo: logoOpt,
-                                            settings: settings, projectName: name, transforms: transforms, format: s.format)
+                                            settings: settings, projectName: name, transforms: transforms, format: s.format,
+                                            unsteady: unsteadied)
     }
 
     /// Progress of a video render (0...1), nil when none is running.
@@ -758,7 +799,7 @@ public final class ReelProject {
     /// The name offered for an export: the project's, with "landscape" when the reel is landscape.
     public var exportName: String { shape == .landscape ? projectName + " landscape" : projectName }
 
-    /// Renders the reel to a video file (no stabilization or grading) and shows it in the Finder; with `both`,
+    /// Renders the reel to a video file (steadied, not graded) and shows it in the Finder; with `both`,
     /// the vertical and the landscape reel side by side.
     public func renderVideo(to url: URL, both: Bool = false) async {
         guard renderProgress == nil else { return }
@@ -775,9 +816,11 @@ public final class ReelProject {
             renderProgress = 0
             exportMessage = nil
             let start = Date()
+            await measureForRender { _ in }
+            let steady = steadyings.filter { !unsteady.contains($0.key) }
             for (n, (u, t)) in timelines.enumerated() {
                 let share = 1.0 / Double(timelines.count)
-                try await ReelRenderer.render(t, to: u) { p in
+                try await ReelRenderer.render(t, to: u, steadying: steady) { p in
                     Task { @MainActor in if self.renderProgress != nil { self.renderProgress = (Double(n) + p) * share } }
                 }
             }
@@ -849,6 +892,7 @@ public final class ReelProject {
         d.halfBeatCounts = Dictionary(uniqueKeysWithValues: halfBeatCounts.map { (ReelDocument.key($0.key), $0.value) })
         d.reversed = reversed.map(ReelDocument.key).sorted()
         d.turns = turns.isEmpty ? nil : Dictionary(uniqueKeysWithValues: turns.map { (ReelDocument.key($0.key), $0.value) })
+        d.unsteady = unsteady.isEmpty ? nil : unsteady.map(ReelDocument.key).sorted()
         d.settings = settings
         d.beats = beats.songURL != nil ? beats.beats.times : nil
         d.selected = selectedClip.map(ReelDocument.key)
@@ -937,6 +981,7 @@ public final class ReelProject {
         if let b = doc.beats, beats.songURL != nil { beats.restore(BeatList(b, duration: beats.beats.duration)) }
         reversed = Set(doc.reversed.map(ReelDocument.url))
         turns = urls(doc.turns ?? [:]).filter { Turn.normalized($0.value) != 0 }.mapValues(Turn.normalized)
+        unsteady = Set((doc.unsteady ?? []).map(ReelDocument.url))
         if let c = doc.customer.flatMap(UUID.init(uuidString:)), customers.contains(where: { $0.id == c }) { customerID = c }
         selectedClip = doc.selected.map(ReelDocument.url).flatMap { u in clips.contains { $0.url == u } ? u : nil } ?? selectedClip
         recording = true
