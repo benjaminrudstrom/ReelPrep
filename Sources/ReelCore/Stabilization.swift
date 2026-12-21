@@ -50,16 +50,22 @@ public struct Steadying: Codable, Sendable, Equatable {
     public var dy: [Double]
     public var angle: [Double]
     public var zoom: Double
+    /// How shaky the clip was (what decided whether to steady it).
+    public var shake = Shake()
 
-    public init(times: [Double], dx: [Double], dy: [Double], angle: [Double], zoom: Double) {
+    public init(times: [Double], dx: [Double], dy: [Double], angle: [Double], zoom: Double, shake: Shake = Shake()) {
         self.times = times
         self.dx = dx
         self.dy = dy
         self.angle = angle
         self.zoom = zoom
+        self.shake = shake
     }
 
     public static let none = Steadying(times: [], dx: [], dy: [], angle: [], zoom: 1)
+
+    /// Whether this steadies anything (a clip that wasn't shaky gets none).
+    public var steadies: Bool { !times.isEmpty }
 
     /// The correction at `t` (file seconds), between the analysed frames.
     public func at(_ t: Double) -> (dx: Double, dy: Double, angle: Double) {
@@ -94,18 +100,52 @@ public struct Steadying: Codable, Sendable, Equatable {
     }
 }
 
+/// A clip's fast jitter, what the eye sees as shake: frame to frame, how far each step strays from the steps around
+/// it (rms). Shifts in percent of the picture's width and height, roll in degrees.
+public struct Shake: Codable, Sendable, Equatable {
+    public var x = 0.0, y = 0.0, roll = 0.0
+    public init(x: Double = 0, y: Double = 0, roll: Double = 0) { self.x = x; self.y = y; self.roll = roll }
+
+    /// Clearly more than the measuring's own noise (a perfectly smooth pan reads 0.007 % and 0.04°) and than what
+    /// the iPhone's and the R6's own stabilization leave on a still or slowly moving shot (up to about 0.06 % and 0.05°).
+    public static let shiftLimit = 0.08, rollLimit = 0.10
+    public var isShaky: Bool { x > Shake.shiftLimit || y > Shake.shiftLimit || roll > Shake.rollLimit }
+    public var rollShaky: Bool { roll > Shake.rollLimit }
+}
+
 public enum Stabilizer {
     /// The most the steadying zooms in to keep the frame covered.
     public static let maxZoom = 1.12
-    /// How smooth the camera path becomes: the width of the smoothing, in seconds.
-    public static let smoothing = 1.0
+    /// How smooth the camera path becomes: the width of the smoothing, in seconds. Short, so only shake goes: the
+    /// camera's own moves (a pan, walking, a slow turn) are kept as they were filmed.
+    public static let smoothing = 0.2
 
-    /// A smooth camera path for `path` and the corrections onto it. The smoothing is narrowed where a wide one would
-    /// need more than `maxZoom`, so a big swing (a pan) is followed rather than fought.
+    /// How shaky `path` is: how far the camera strays from its path smoothed over `smoothing` (rms), which is
+    /// what the steadying would take out. A pan, a walk or a slow turn stays on its smoothed path and doesn't count.
+    public static func shake(_ path: CameraPath, smoothing: Double = Stabilizer.smoothing) -> Shake {
+        let n = path.count
+        guard n > 6, let first = path.times.first, let last = path.times.last, last > first else { return Shake() }
+        let sigma = smoothing * Double(n - 1) / (last - first)
+        func strays(_ v: [Double]) -> Double {
+            let sm = smooth(v, sigma)
+            // The ends lean on the mirrored path: count the middle.
+            let r = min(Int(sigma.rounded(.up)), n / 4), inner = r..<(n - r)
+            return (inner.map { (v[$0] - sm[$0]) * (v[$0] - sm[$0]) }.reduce(0, +) / Double(inner.count)).squareRoot()
+        }
+        return Shake(x: strays(path.x) / path.width * 100, y: strays(path.y) / path.height * 100, roll: strays(path.angle) * 180 / .pi)
+    }
+
+    /// The steadying of a shaky clip: a smooth camera path for `path` and the corrections onto it. A clip that isn't
+    /// shaky gets none (steadying what is already steady only adds the measuring's noise); the roll is corrected only
+    /// when it shakes. The smoothing is narrowed where it would need more than `maxZoom`.
     public static func steadying(_ path: CameraPath, smoothing: Double = Stabilizer.smoothing,
                                  maxZoom: Double = Stabilizer.maxZoom) -> Steadying {
         let n = path.count
-        guard n > 2, let first = path.times.first, let last = path.times.last, last > first else { return .none }
+        guard n > 6, let first = path.times.first, let last = path.times.last, last > first else { return .none }
+        let shake = shake(path)
+        guard shake.isShaky else { var s = Steadying.none; s.shake = shake; return s }
+        var path = path
+        if !shake.rollShaky { path.angle = Array(repeating: 0, count: n) }
         let fps = Double(n - 1) / (last - first)
         var best: Steadying?
         for sigma in [smoothing, smoothing * 0.6, smoothing * 0.35, smoothing * 0.2] {
@@ -130,6 +170,7 @@ public enum Stabilizer {
             }
             result.zoom = min(maxZoom, zoomNeeded(result, w: path.width, h: path.height))
         }
+        result.shake = shake
         return result
     }
 

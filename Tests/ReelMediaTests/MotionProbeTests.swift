@@ -12,10 +12,8 @@ func motionOnRealClips() async throws {
         let t0 = Date()
         let p = try await MotionAnalyzer.measure(source)
         let secs = Date().timeIntervalSince(t0)
-        let s = Stabilizer.steadying(p)
-        func rms(_ v: [Double]) -> Double { (v.map { $0 * $0 }.reduce(0, +) / Double(max(v.count, 1))).squareRoot() }
-        print(String(format: "%@ (%@): %d frames in %.1f s, zoom %.3f, shake x %.2f %% y %.2f %% roll %.2f°",
-                     url.lastPathComponent, source == url ? "original" : "proxy", p.count, secs, s.zoom,
-                     rms(s.dx) * 100, rms(s.dy) * 100, rms(s.angle) * 180 / .pi))
+        let s = Stabilizer.steadying(p), k = s.shake
+        print(String(format: "%@: %d frames in %.1f s, jitter x %.3f %% y %.3f %% roll %.3f° -> %@, zoom %.3f",
+                     url.lastPathComponent, p.count, secs, k.x, k.y, k.roll, k.isShaky ? "steadied" : "left alone", s.zoom))
     }
 }
